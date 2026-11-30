@@ -1,25 +1,90 @@
-import Pricing.greeks
-import Pricing.blackScholes
+import pytest
+from pytest import approx
+from Pricing.blackScholes import calculateBlackScholes as price
+from Pricing import greeks
 
-def testAgainstFormula (stockPrice, strikePrice, riskFree, timeTilMature, volatility, option):
-    price: float = Pricing.blackScholes.calculateBlackScholes(stockPrice, strikePrice, riskFree, timeTilMature, volatility, option)
-    delta: float = Pricing.greeks.calculateDelta(stockPrice, strikePrice, riskFree, timeTilMature, volatility, option)
-    gamma: float = Pricing.greeks.calculateGamma(stockPrice, strikePrice, riskFree, timeTilMature, volatility)
-    vega: float = Pricing.greeks.calculateVega(stockPrice, strikePrice, riskFree, timeTilMature, volatility)
-    theta: float = Pricing.greeks.calculateTheta(stockPrice, strikePrice, riskFree, timeTilMature, volatility, option)
-    rho: float = Pricing.greeks.calculateRho(stockPrice, strikePrice, riskFree, timeTilMature, volatility, option)
-    priceViaGreeks: float = price + delta * stockPrice + 0.5 * gamma * (stockPrice ** 2) * (volatility ** 2) * timeTilMature + vega * volatility + theta * timeTilMature + rho * riskFree
+CASES = [
+    (100, 100, 0.05, 1.0, 0.20),  
+    (100, 90, 0.03, 0.5, 0.30),   
+    (100, 120, 0.02, 2.0, 0.25),  
+]
 
-    assert price == pytest.approx(priceViaGreeks)
 
-def testIdentityDelta(stockprice:float, strikePrice: float, riskFree: float, timeTilMature: float, volatility: float, option: str):
-    deltaCall: float = Pricing.greeks.calculateDelta(stockprice, strikePrice, riskFree, timeTilMature, volatility, "call")
-    deltaPut: float = Pricing.greeks.calculateDelta(stockprice, strikePrice, riskFree, timeTilMature, volatility, "put")
+@pytest.mark.parametrize("S,K,r,T,vol", CASES)
+def test_delta_put_call_identity(S, K, r, T, vol):
+    call = greeks.calculateDelta(S, K, r, T, vol, "call")
+    put = greeks.calculateDelta(S, K, r, T, vol, "put")
+    assert call - put == approx(1.0, abs=1e-12)
 
-    assert (deltaCall == deltaPut +1)
 
-def testidentityGamma(stockprice:float, strikePrice: float, riskFree: float, timeTilMature: float, volatility: float):
-    gammaCall: float = Pricing.greeks.calculateGamma(stockprice, strikePrice, riskFree, timeTilMature, volatility)
-    gammaPut: float = Pricing.greeks.calculateGamma(stockprice, strikePrice, riskFree, timeTilMature, volatility)
+@pytest.mark.parametrize("S,K,r,T,vol", CASES)
+def test_delta_matches_finite_difference(S, K, r, T, vol):
+    h = 0.01
+    for opt in ("call", "put"):
+        numeric = (price(S + h, K, r, T, vol, opt) - price(S - h, K, r, T, vol, opt)) / (2 * h)
+        assert greeks.calculateDelta(S, K, r, T, vol, opt) == approx(numeric, abs=1e-6)
 
-    assert (gammaCall == gammaPut)
+
+@pytest.mark.parametrize("S,K,r,T,vol", CASES)
+def test_gamma_matches_finite_difference(S, K, r, T, vol):
+    h = 0.01
+    numeric = (price(S + h, K, r, T, vol) - 2 * price(S, K, r, T, vol) + price(S - h, K, r, T, vol)) / h**2
+    assert greeks.calculateGamma(S, K, r, T, vol) == approx(numeric, abs=1e-5)
+
+
+@pytest.mark.parametrize("S,K,r,T,vol", CASES)
+def test_gamma_same_for_call_and_put(S, K, r, T, vol):
+    h = 0.01
+    def second_diff(opt):
+        return (price(S + h, K, r, T, vol, opt) - 2 * price(S, K, r, T, vol, opt)
+                + price(S - h, K, r, T, vol, opt)) / h**2
+    assert second_diff("call") == approx(second_diff("put"), abs=1e-5)
+
+
+@pytest.mark.parametrize("S,K,r,T,vol", CASES)
+def test_vega_matches_finite_difference(S, K, r, T, vol):
+    h = 1e-4
+    numeric = (price(S, K, r, T, vol + h) - price(S, K, r, T, vol - h)) / (2 * h)
+    assert greeks.calculateVega(S, K, r, T, vol) == approx(numeric, rel=1e-5)
+
+
+@pytest.mark.parametrize("S,K,r,T,vol", CASES)
+def test_theta_matches_finite_difference(S, K, r, T, vol):
+    h = 1e-4
+    for opt in ("call", "put"):
+        # theta is the derivative with respect to calendar time, so T shrinking => minus sign
+        numeric = -(price(S, K, r, T + h, vol, opt) - price(S, K, r, T - h, vol, opt)) / (2 * h)
+        assert greeks.calculateTheta(S, K, r, T, vol, opt) == approx(numeric, rel=1e-5)
+
+
+@pytest.mark.parametrize("S,K,r,T,vol", CASES)
+def test_rho_matches_finite_difference(S, K, r, T, vol):
+    h = 1e-4
+    for opt in ("call", "put"):
+        numeric = (price(S, K, r + h, T, vol, opt) - price(S, K, r - h, T, vol, opt)) / (2 * h)
+        assert greeks.calculateRho(S, K, r, T, vol, opt) == approx(numeric, rel=1e-5)
+
+
+@pytest.mark.parametrize("S,K,r,T,vol", CASES)
+def test_black_scholes_pde(S, K, r, T, vol):
+    for opt in ("call", "put"):
+        lhs = (greeks.calculateTheta(S, K, r, T, vol, opt)
+               + r * S * greeks.calculateDelta(S, K, r, T, vol, opt)
+               + 0.5 * vol**2 * S**2 * greeks.calculateGamma(S, K, r, T, vol))
+        assert lhs == approx(r * price(S, K, r, T, vol, opt), abs=1e-9)
+
+
+@pytest.mark.parametrize("S,K,r,T,vol", CASES)
+def test_taylor_pnl_approximation(S, K, r, T, vol):
+    dS, dVol = 0.5, 0.005
+    opt = "call"
+    actual = price(S + dS, K, r, T, vol + dVol, opt) - price(S, K, r, T, vol, opt)
+    predicted = (greeks.calculateDelta(S, K, r, T, vol, opt) * dS
+                 + 0.5 * greeks.calculateGamma(S, K, r, T, vol) * dS**2
+                 + greeks.calculateVega(S, K, r, T, vol) * dVol)
+    assert predicted == approx(actual, abs=0.01)
+
+
+def test_invalid_option_raises():
+    with pytest.raises(ValueError):
+        greeks.calculateDelta(100, 100, 0.05, 1, 0.2, "banana")

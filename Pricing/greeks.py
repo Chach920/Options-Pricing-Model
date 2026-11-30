@@ -1,63 +1,53 @@
-import math
+from math import sqrt, exp
 from scipy.stats import norm
-import Pricing.blackScholes
+from Pricing.blackScholes import getDs, calculateBlackScholes
 
-def calculateDelta(stockPrice: float, strikePrice: float, riskFree: float, timeTilMature: float, volatility: float, option: str) -> float:
-    d1: float = (math.log(stockPrice/strikePrice) + (riskFree + pow(volatility, 2)/2) ) / (volatility * math.sqrt(timeTilMature))
-    try:
-        if option == "call" or option == "put":
-            if option == "call":
-                return norm(d1)
-            else:
-                return norm(d1) - 1
-    except:
-        print("Error: Invalid option type. Please use 'call' or 'put'.")
 
-def calculateGamma(stockPrice: float, strikePrice: float, riskFree: float, timeTilMature: float, volatility: float) -> float:
-    d1: float = (math.log(stockPrice/strikePrice) + (riskFree + pow(volatility, 2)/2) ) / (volatility * math.sqrt(timeTilMature))
-    return norm.pdf(d1) / (stockPrice * volatility * math.sqrt(timeTilMature))
+def _checkOption(option: str) -> None:
+    if option not in ("call", "put"):
+        raise ValueError("option must be 'call' or 'put'")
 
-def calculateVega(stockPrice: float, strikePrice: float, riskFree: float, timeTilMature: float, volatility: float) -> float:
-    d1: float = (math.log(stockPrice/strikePrice) + (riskFree + pow(volatility, 2)/2) ) / (volatility * math.sqrt(timeTilMature))
-    return stockPrice * norm.pdf(d1) * math.sqrt(timeTilMature)
 
-def calculateTheta(stockPrice: float, strikePrice: float, riskFree: float, timeTilMature: float, volatility: float, option: str) -> float:
-    d1:float; d2: float = Pricing.blackScholes.getDs(stockPrice, strikePrice, riskFree, timeTilMature, volatility)
-    try:
-        if option == "call" or option == "put":
-            if option == "call":
-                return (-stockPrice * norm.pdf(d1) * volatility / (2 * math.sqrt(timeTilMature)) - riskFree * strikePrice * math.exp(-riskFree * timeTilMature) * norm(d2))
-            else:
-                return (-stockPrice * norm.pdf(d1) * volatility / (2 * math.sqrt(timeTilMature)) + riskFree * strikePrice * math.exp(-riskFree * timeTilMature) * norm(-d2))
-    except:
-        print("Error: Invalid option type. Please use 'call' or 'put'.")
+def calculateDelta(stockPrice, strikePrice, riskFree, timeTilMature, volatility, option="call") -> float:
+    _checkOption(option)
+    d1, _ = getDs(stockPrice, strikePrice, riskFree, timeTilMature, volatility)
+    return norm.cdf(d1) if option == "call" else norm.cdf(d1) - 1
 
-def calculateRho(stockPrice: float, strikePrice: float, riskFree: float, timeTilMature: float, volatility: float, option: str) -> float:
-    d1:float; d2: float = Pricing.blackScholes.getDs(stockPrice, strikePrice, riskFree, timeTilMature, volatility)
-    try:
-        if option == "call" or option == "put":
-            if option == "call":
-                return strikePrice * timeTilMature * math.exp(-riskFree * timeTilMature) * norm(d2)
-            else:
-                return -strikePrice * timeTilMature * math.exp(-riskFree * timeTilMature) * norm(-d2)
-    except:
-        print("Error: Invalid option type. Please use 'call' or 'put'.")
 
-def bsWithGreeks(stockPrice: float, strikePrice: float, riskFree: float, timeTilMature: float, volatility: float, option: str) -> dict:
-    price: float = Pricing.blackScholes.calculateBlackScholes(stockPrice, strikePrice, riskFree, timeTilMature, volatility, option)
-    delta: float = calculateDelta(stockPrice, strikePrice, riskFree, timeTilMature, volatility, option)
-    gamma: float = calculateGamma(stockPrice, strikePrice, riskFree, timeTilMature, volatility)
-    vega: float = calculateVega(stockPrice, strikePrice, riskFree, timeTilMature, volatility)
-    theta: float = calculateTheta(stockPrice, strikePrice, riskFree, timeTilMature, volatility, option)
-    rho: float = calculateRho(stockPrice, strikePrice, riskFree, timeTilMature, volatility, option)
-    priceViaGreeks: float = price + delta * stockPrice + 0.5 * gamma * (stockPrice ** 2) * (volatility ** 2) * timeTilMature + vega * volatility + theta * timeTilMature + rho * riskFree
+def calculateGamma(stockPrice, strikePrice, riskFree, timeTilMature, volatility) -> float:
+    d1, _ = getDs(stockPrice, strikePrice, riskFree, timeTilMature, volatility)
+    return norm.pdf(d1) / (stockPrice * volatility * sqrt(timeTilMature))
 
+
+def calculateVega(stockPrice, strikePrice, riskFree, timeTilMature, volatility) -> float:
+    d1, _ = getDs(stockPrice, strikePrice, riskFree, timeTilMature, volatility)
+    return stockPrice * norm.pdf(d1) * sqrt(timeTilMature)
+
+
+def calculateTheta(stockPrice, strikePrice, riskFree, timeTilMature, volatility, option="call") -> float:
+    _checkOption(option)
+    d1, d2 = getDs(stockPrice, strikePrice, riskFree, timeTilMature, volatility)
+    decay = -stockPrice * norm.pdf(d1) * volatility / (2 * sqrt(timeTilMature))
+    carry = riskFree * strikePrice * exp(-riskFree * timeTilMature)
+    if option == "call":
+        return decay - carry * norm.cdf(d2)
+    return decay + carry * norm.cdf(-d2)
+
+
+def calculateRho(stockPrice, strikePrice, riskFree, timeTilMature, volatility, option="call") -> float:
+    _checkOption(option)
+    _, d2 = getDs(stockPrice, strikePrice, riskFree, timeTilMature, volatility)
+    base = strikePrice * timeTilMature * exp(-riskFree * timeTilMature)
+    return base * norm.cdf(d2) if option == "call" else -base * norm.cdf(-d2)
+
+
+def bsWithGreeks(stockPrice, strikePrice, riskFree, timeTilMature, volatility, option="call") -> dict:
+    args = (stockPrice, strikePrice, riskFree, timeTilMature, volatility)
     return {
-        "price": price,
-        "delta": delta,
-        "gamma": gamma,
-        "vega": vega,
-        "theta": theta,
-        "rho": rho,
-        "priceViaGreeks": priceViaGreeks
+        "price": calculateBlackScholes(*args, option),
+        "delta": calculateDelta(*args, option),
+        "gamma": calculateGamma(*args),
+        "vega": calculateVega(*args),
+        "theta": calculateTheta(*args, option),
+        "rho": calculateRho(*args, option),
     }
