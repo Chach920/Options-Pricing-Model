@@ -13,3 +13,5 @@ Can account for variances in option type when applicable. (American/European/Asi
 Can derive implied volatility from data retrieved from yfinance, allowing users to quickly compare theoretical prices calculated by the pricing models with current market prices.
 
 Includes test files to demonstrate model accuracy and application.
+
+To run, put in terminal: streamlit run frontend.py
